@@ -15,6 +15,22 @@
       }
     }
   },
+  "@openmrs/esm-home-app": {
+    "extensionSlots": {
+      "homepage-dashboard-slot": {
+        "add": ["dispensing-dashboard-link"],
+        "order": [
+          "service-queues-dashboard-link",
+          "clinical-appointments-dashboard-link",
+          "laboratory-dashboard-link",
+          "dispensing-dashboard-link",
+          "ward-dashboard-link",
+          "billing-dashboard-link",
+          "patient-lists-dashboard-link"
+        ]
+      }
+    }
+  },
   "@openmrs/esm-laboratory-app": {
     "labTableColumns": ["name", "patientId", "urgency", "age", "sex", "totalOrders", "action"]
   },
