@@ -10,11 +10,15 @@ VERIFY_SCRIPT="$REPO_ROOT/tests/e2e/verify-manifest.sh"
 
 tmp_dir="$(mktemp -d)"
 server_pid=""
+server_port=""
+proxy_pid=""
 cleanup() {
-  if [ -n "$server_pid" ]; then
-    kill "$server_pid" >/dev/null 2>&1 || true
-    wait "$server_pid" >/dev/null 2>&1 || true
-  fi
+  for pid in "$proxy_pid" "$server_pid"; do
+    if [ -n "$pid" ]; then
+      kill "$pid" >/dev/null 2>&1 || true
+      wait "$pid" >/dev/null 2>&1 || true
+    fi
+  done
   rm -rf "$tmp_dir"
 }
 trap cleanup EXIT
@@ -194,7 +198,7 @@ EOF
     fi
     sleep 0.1
   done
-  cat "$port_file"
+  server_port="$(cat "$port_file")"
 }
 
 stop_server() {
@@ -202,6 +206,7 @@ stop_server() {
     kill "$server_pid" >/dev/null 2>&1 || true
     wait "$server_pid" >/dev/null 2>&1 || true
     server_pid=""
+    server_port=""
   fi
 }
 
@@ -213,7 +218,8 @@ mv "$case0_dir/index.tmp" "$case0_dir/index.html"
 SPA_PATH="/openmrs/spa" API_URL="/openmrs" envsubst '${SPA_PATH} ${API_URL}' < "$case0_dir/manifest.abc123.json" > "$case0_dir/manifest.tmp"
 mv "$case0_dir/manifest.tmp" "$case0_dir/manifest.abc123.json"
 
-port="$(start_nginx_sim "$case0_dir" "/openmrs/spa")"
+start_nginx_sim "$case0_dir" "/openmrs/spa"
+port="$server_port"
 if neg_out="$(bash "$verify_lf" "http://127.0.0.1:${port}/openmrs/spa" 2>&1)"; then
   echo "ERROR: Expected verify-manifest.sh to fail on stale precompressed manifests" >&2
   exit 1
@@ -228,7 +234,8 @@ echo "PASS: Negative control rejected stale .gz manifest."
 
 # Also verify stale .br alone (with .gz removed) is caught via Accept-Encoding: br
 rm -f "$case0_dir/manifest.abc123.json.gz"
-port="$(start_nginx_sim "$case0_dir" "/openmrs/spa")"
+start_nginx_sim "$case0_dir" "/openmrs/spa"
+port="$server_port"
 if neg_out="$(bash "$verify_lf" "http://127.0.0.1:${port}/openmrs/spa" 2>&1)"; then
   echo "ERROR: Expected verify-manifest.sh to fail on stale .br manifest" >&2
   exit 1
@@ -270,7 +277,8 @@ done
 grep -q '"/openmrs/spa/icon_144x144.deadbeef.png"' "$case1_dir/manifest.abc123.json"
 grep -q '/openmrs/spa/icon_144x144.deadbeef.png' "$case1_dir/manifest.def456.json"
 
-port="$(start_nginx_sim "$case1_dir" "/openmrs/spa")"
+start_nginx_sim "$case1_dir" "/openmrs/spa"
+port="$server_port"
 bash "$verify_lf" "http://127.0.0.1:${port}/openmrs/spa"
 stop_server
 echo "PASS: Case 1 passed."
@@ -296,9 +304,67 @@ for f in index.html service-worker.js manifest.abc123.json; do
 done
 grep -q '"/icon_144x144.deadbeef.png"' "$case2_dir/manifest.abc123.json"
 
-port="$(start_nginx_sim "$case2_dir" "")"
+start_nginx_sim "$case2_dir" ""
+port="$server_port"
 bash "$verify_lf" "http://127.0.0.1:${port}"
 stop_server
 echo "PASS: Case 2 passed."
+
+echo "=== Case 3: Redirect from /openmrs/spa to /openmrs/spa/home ==="
+start_nginx_sim "$case1_dir" "/openmrs/spa"
+upstream_port="$server_port"
+proxy_port_file="$tmp_dir/proxy.port"
+rm -f "$proxy_port_file"
+node -e '
+const http = require("http");
+const fs = require("fs");
+const upstreamPort = Number(process.argv[1]);
+const portFile = process.argv[2];
+
+const server = http.createServer((req, res) => {
+  const path = (req.url || "/").split("?")[0];
+  if (path === "/openmrs/spa" || path === "/openmrs/spa/") {
+    res.writeHead(302, { Location: "/openmrs/spa/home" });
+    res.end();
+    return;
+  }
+  const targetPath = path === "/openmrs/spa/home" ? "/openmrs/spa/" : req.url;
+  const proxyReq = http.request(
+    { hostname: "127.0.0.1", port: upstreamPort, path: targetPath, method: req.method, headers: req.headers },
+    (proxyRes) => {
+      res.writeHead(proxyRes.statusCode, proxyRes.headers);
+      proxyRes.pipe(res);
+    }
+  );
+  proxyReq.on("error", (err) => {
+    res.writeHead(502);
+    res.end(String(err));
+  });
+  req.pipe(proxyReq);
+});
+
+server.listen(0, "127.0.0.1", () => {
+  fs.writeFileSync(portFile, String(server.address().port));
+});
+' "$upstream_port" "$proxy_port_file" >"$tmp_dir/proxy.log" 2>&1 &
+proxy_pid=$!
+
+proxy_retries=0
+while [ ! -s "$proxy_port_file" ]; do
+  proxy_retries=$((proxy_retries + 1))
+  if [ "$proxy_retries" -gt 50 ]; then
+    echo "ERROR: Local redirect proxy failed to start" >&2
+    cat "$tmp_dir/proxy.log" >&2 || true
+    exit 1
+  fi
+  sleep 0.1
+done
+proxy_port="$(cat "$proxy_port_file")"
+bash "$verify_lf" "http://127.0.0.1:${proxy_port}/openmrs/spa"
+kill "$proxy_pid" >/dev/null 2>&1 || true
+wait "$proxy_pid" >/dev/null 2>&1 || true
+proxy_pid=""
+stop_server
+echo "PASS: Case 3 passed."
 
 echo "All startup and manifest verification checks passed!"

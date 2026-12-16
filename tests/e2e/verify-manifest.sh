@@ -30,10 +30,16 @@ fetch_decoded() {
   local hdr_file="$tmp_dir/headers"
   local raw_file="$tmp_dir/raw"
 
-  curl -fsS --retry 3 --retry-delay 2 -D "$hdr_file" -o "$raw_file" -H "Accept-Encoding: $encoding" "$url"
+  curl -fsS --location --retry 3 --retry-delay 2 -D "$hdr_file" -o "$raw_file" -H "Accept-Encoding: $encoding" "$url"
 
   local content_encoding
-  content_encoding="$(tr -d '\015' < "$hdr_file" | awk -F': *' 'tolower($1)=="content-encoding"{print tolower($2)}' | tail -n 1)"
+  content_encoding="$(
+    tr -d '\015' < "$hdr_file" | awk -F': *' '
+      /^HTTP\// { enc="" }
+      tolower($1) == "content-encoding" { enc = tolower($2) }
+      END { print enc }
+    '
+  )"
 
   case "$content_encoding" in
     "")
@@ -48,7 +54,7 @@ fetch_decoded() {
       elif command -v node >/dev/null 2>&1; then
         node -e 'const fs = require("fs"), zlib = require("zlib"); process.stdout.write(zlib.brotliDecompressSync(fs.readFileSync(process.argv[1])));' "$raw_file" > "$out_file"
       else
-        curl -fsS --compressed --retry 3 --retry-delay 2 -H "Accept-Encoding: br" -o "$out_file" "$url"
+        curl -fsS --location --compressed --retry 3 --retry-delay 2 -H "Accept-Encoding: br" -o "$out_file" "$url"
       fi
       ;;
     *)
