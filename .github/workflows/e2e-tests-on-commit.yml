@@ -18,11 +18,17 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
+      - name: Run frontend startup script tests
+        run: bash ./tests/frontend/test-startup.sh
+
       - name: Build and Run Containers
         run: docker compose -f ./tests/e2e/docker-compose-build.yml up -d
 
       - name: Wait for the backend to start
         run: while [[ "$(curl -s -o /dev/null -w ''%{http_code}'' http://localhost/openmrs/login.htm)" != "200" ]]; do sleep 10; done
+
+      - name: Verify frontend manifest and icons
+        run: bash ./tests/e2e/verify-manifest.sh http://localhost/openmrs/spa
 
       - name: Commit and export Containers
         run: bash ./tests/e2e/commit_and_export_images.sh
