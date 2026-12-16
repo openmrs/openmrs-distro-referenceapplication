@@ -1,28 +1,30 @@
 #!/bin/sh
 set -e
 
+HTML_DIR="${HTML_DIR:-/usr/share/nginx/html}"
+
 # if we are using the $IMPORTMAP_URL environment variable, we have to make this useful,
 # so we change "importmap.json" into "$IMPORTMAP_URL" allowing it to be changed by envsubst
 if [ -n "${IMPORTMAP_URL}" ]; then
   if [ -n "$SPA_PATH" ]; then
-    [ -f "/usr/share/nginx/html/index.html"  ] && \
-      sed -i -e 's/\("|''\)$SPA_PATH\/importmap.json\("|''\)/\1$IMPORTMAP_URL\1/g' "/usr/share/nginx/html/index.html"
+    [ -f "${HTML_DIR}/index.html"  ] && \
+      sed -i -e 's/\("|''\)$SPA_PATH\/importmap.json\("|''\)/\1$IMPORTMAP_URL\1/g' "${HTML_DIR}/index.html"
 
-    [ -f "/usr/share/nginx/html/service-worker.js" ] && \
-      sed -i -e 's/\("|''\)$SPA_PATH\/importmap.json\("|''\)/\1$IMPORTMAP_URL\1/g' "/usr/share/nginx/html/service-worker.js"
+    [ -f "${HTML_DIR}/service-worker.js" ] && \
+      sed -i -e 's/\("|''\)$SPA_PATH\/importmap.json\("|''\)/\1$IMPORTMAP_URL\1/g' "${HTML_DIR}/service-worker.js"
   else
-    [ -f "/usr/share/nginx/html/index.html"  ] && \
-      sed -i -e 's/\("|''\)importmap.json\("|''\)/\1$IMPORTMAP_URL\1/g' "/usr/share/nginx/html/index.html"
+    [ -f "${HTML_DIR}/index.html"  ] && \
+      sed -i -e 's/\("|''\)importmap.json\("|''\)/\1$IMPORTMAP_URL\1/g' "${HTML_DIR}/index.html"
 
-    [ -f "/usr/share/nginx/html/service-worker.js" ] && \
-      sed -i -e 's/\("|''\)importmap.json\("|''\)/\1$IMPORTMAP_URL\1/g' "/usr/share/nginx/html/service-worker.js"
+    [ -f "${HTML_DIR}/service-worker.js" ] && \
+      sed -i -e 's/\("|''\)importmap.json\("|''\)/\1$IMPORTMAP_URL\1/g' "${HTML_DIR}/service-worker.js"
   fi
 fi
 
 # setting the config urls to "" causes an error reported in the console, so if we aren't using
 # the SPA_CONFIG_URLS, we remove it from the source, leaving config urls as []
 if [ -z "$SPA_CONFIG_URLS" ]; then
-  sed -i -e 's/"$SPA_CONFIG_URLS"//' "/usr/share/nginx/html/index.html"
+  sed -i -e 's/"$SPA_CONFIG_URLS"//' "${HTML_DIR}/index.html"
 # otherwise convert the URLs into a Javascript list
 # we support two formats, a comma-separated list or a space separated list
 else
@@ -43,27 +45,28 @@ else
 
   IFS="$old_IFS"
   export SPA_CONFIG_URLS=$CONFIG_URLS
-  sed -i -e 's/"$SPA_CONFIG_URLS"/$SPA_CONFIG_URLS/' "/usr/share/nginx/html/index.html"
+  sed -i -e 's/"$SPA_CONFIG_URLS"/$SPA_CONFIG_URLS/' "${HTML_DIR}/index.html"
 fi
 
 SPA_DEFAULT_LOCALE=${SPA_DEFAULT_LOCALE:-en_GB}
 
 # Substitute environment variables in the html file
 # This allows us to override parts of the compiled file at runtime
-if [ -f "/usr/share/nginx/html/index.html" ]; then
-  envsubst '${IMPORTMAP_URL} ${SPA_PATH} ${API_URL} ${SPA_CONFIG_URLS} ${SPA_DEFAULT_LOCALE}' < "/usr/share/nginx/html/index.html" | sponge "/usr/share/nginx/html/index.html"
+if [ -f "${HTML_DIR}/index.html" ]; then
+  envsubst '${IMPORTMAP_URL} ${SPA_PATH} ${API_URL} ${SPA_CONFIG_URLS} ${SPA_DEFAULT_LOCALE}' < "${HTML_DIR}/index.html" | sponge "${HTML_DIR}/index.html"
+  rm -f "${HTML_DIR}/index.html.gz" "${HTML_DIR}/index.html.br"
 fi
 
-if [ -f "/usr/share/nginx/html/service-worker.js" ]; then
-  envsubst '${IMPORTMAP_URL} ${SPA_PATH} ${API_URL}' < "/usr/share/nginx/html/service-worker.js" | sponge "/usr/share/nginx/html/service-worker.js"
+if [ -f "${HTML_DIR}/service-worker.js" ]; then
+  envsubst '${IMPORTMAP_URL} ${SPA_PATH} ${API_URL}' < "${HTML_DIR}/service-worker.js" | sponge "${HTML_DIR}/service-worker.js"
+  rm -f "${HTML_DIR}/service-worker.js.gz" "${HTML_DIR}/service-worker.js.br"
 fi
 
-for manifest in /usr/share/nginx/html/manifest.*.json; do
-  break;
+for manifest in "${HTML_DIR}/manifest."*.json; do
+  if [ -f "$manifest" ]; then
+    envsubst '${IMPORTMAP_URL} ${SPA_PATH} ${API_URL}' < "$manifest" | sponge "$manifest"
+    rm -f "${manifest}.gz" "${manifest}.br"
+  fi
 done
-
-if [ -f "$manifest" ]; then
-  envsubst '${IMPORTMAP_URL} ${SPA_PATH} ${API_URL}' < "$manifest" | sponge "$manifest"
-fi
 
 exec nginx -g "daemon off;"
